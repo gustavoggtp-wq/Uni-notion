@@ -3,44 +3,83 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Unificador de Markdown do Notion (Por Índice)</title>
+  <title>Unificador Modular do Notion (Por Seções)</title>
   <!-- Biblioteca JSZip para abrir o arquivo .zip direto no navegador -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; padding: 20px; background: #121212; color: #fff; text-align: center; }
-    .card { background: #1e1e1e; padding: 24px; border-radius: 12px; max-width: 450px; margin: 40px auto; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
+    .card { background: #1e1e1e; padding: 24px; border-radius: 12px; max-width: 500px; margin: 40px auto; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
     h2 { margin-top: 0; color: #4da6ff; }
     p { color: #ccc; font-size: 14px; }
     input[type="file"] { margin: 20px 0; width: 100%; box-sizing: border-box; }
-    button { background: #238636; color: white; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; font-size: 16px; font-weight: bold; width: 100%; }
+    button { background: #238636; color: white; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; font-size: 16px; font-weight: bold; width: 100%; transition: background 0.2s; }
+    button:hover:not(:disabled) { background: #2ea043; }
     button:disabled { background: #444; color: #888; cursor: not-allowed; }
     #status { margin-top: 15px; font-weight: bold; color: #e6b800; font-size: 14px; }
+    #downloads { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+    .btn-dl { background: #1f6feb; font-size: 14px; padding: 10px 16px; }
+    .btn-dl:hover { background: #388bfd; }
+    .btn-all { background: #8957e5; margin-top: 8px; }
+    .btn-all:hover { background: #a371f7; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h2>Unificador do Notion (.zip)</h2>
-    <p>Selecione o arquivo .zip para ordenar o documento com base nos links do seu arquivo de Índice do Notion:</p>
+    <h2>Unificador Modular do Notion (.zip)</h2>
+    <p>Selecione o arquivo .zip exportado do Notion para gerar os 5 arquivos .md separados por seção do seu índice:</p>
     
     <input type="file" id="zipInput" accept=".zip" />
-    <button id="processBtn" onclick="processZip()" disabled>Processar e Baixar</button>
+    <button id="processBtn" onclick="processZip()" disabled>Processar ZIP</button>
     
     <p id="status"></p>
+    <div id="downloads"></div>
   </div>
 
   <script>
     const zipInput = document.getElementById('zipInput');
     const processBtn = document.getElementById('processBtn');
     const status = document.getElementById('status');
+    const downloadsDiv = document.getElementById('downloads');
+
+    // Mapeia os títulos em negrito do índice para os nomes dos arquivos finais
+    const SECOES = {
+      "**PERSONAGENS**": "01_personagens.md",
+      "**RECURSOS**": "02_recursos.md",
+      "**MAGIA**": "03_magia.md",
+      "**REGRAS GERAIS**": "04_regras_gerais.md",
+      "**ANOTAÇÕES DA CAMPANHA**": "05_anotacoes_campanha.md"
+    };
+
+    const TITULOS_MODULOS = {
+      "01_personagens.md": "PERSONAGENS",
+      "02_recursos.md": "RECURSOS",
+      "03_magia.md": "MAGIA",
+      "04_regras_gerais.md": "REGRAS GERAIS",
+      "05_anotacoes_campanha.md": "ANOTAÇÕES DA CAMPANHA",
+      "06_outros_nao_linkados.md": "OUTROS (NÃO LINKADOS NO ÍNDICE)"
+    };
 
     zipInput.addEventListener('change', () => {
       processBtn.disabled = !zipInput.files.length;
+      downloadsDiv.innerHTML = '';
+      status.innerText = '';
     });
 
-    // Função para extrair título limpo (sem caminho e sem hash)
+    // Função para extrair título limpo (sem caminho e sem hash de 32 caracteres)
     function getCleanTitle(path) {
       const fileName = path.split('/').pop().replace(/\.md$/i, '');
       return decodeURIComponent(fileName.replace(/\s+[a-f0-9]{32}$/i, '')).trim();
+    }
+
+    // Dispara download de um arquivo Markdown
+    function baixarArquivo(nome, conteudo) {
+      const blob = new Blob([conteudo], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = nome;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     async function processZip() {
@@ -48,6 +87,7 @@
       if (!file) return;
 
       status.innerText = "Lendo arquivo ZIP...";
+      downloadsDiv.innerHTML = '';
       const jszip = new JSZip();
 
       try {
@@ -62,62 +102,110 @@
           return;
         }
 
-        // 2. Tenta encontrar a página principal / índice (arquivo .md que está na raiz do ZIP)
+        // 2. Encontra a página principal / índice (arquivo .md na raiz do ZIP)
         const rootIndexFile = allMdFiles.find(name => !name.includes('/'));
 
-        let orderedFileKeys = [];
+        // Estrutura que vai agrupar os arquivos por módulo
+        const modulosKeys = {
+          "01_personagens.md": [],
+          "02_recursos.md": [],
+          "03_magia.md": [],
+          "04_regras_gerais.md": [],
+          "05_anotacoes_campanha.md": [],
+          "06_outros_nao_linkados.md": []
+        };
+
+        const visitados = new Set();
 
         if (rootIndexFile) {
-          status.innerText = "Página de índice encontrada! Mapeando ordem dos links...";
+          status.innerText = "Página de índice encontrada! Separando por seções...";
+          visitados.add(rootIndexFile);
+
           const indexContent = await zip.files[rootIndexFile].async("text");
+          const linhas = indexContent.split(/\r?\n/);
+          const linkRegex = /\[[^\]]*\]\(([^)]+\.md)\)/g;
 
-          // Regex para encontrar links no formato do Notion [Texto](caminho/arquivo%20hash.md)
-          const linkRegex = /\[.*?\]\((.*?\.md)\)/g;
-          let match;
+          // Tudo que aparecer antes de "**PERSONAGENS**" (como a Introdução) entra no 01_personagens.md
+          let moduloAtual = "01_personagens.md";
 
-          // Adiciona a página inicial como primeira do documento
-          orderedFileKeys.push(rootIndexFile);
+          for (const linha of linhas) {
+            const limpa = linha.trim();
 
-          while ((match = linkRegex.exec(indexContent)) !== null) {
-            // Decodifica %20 para espaços e limpa o caminho do link
-            let relativePath = decodeURIComponent(match[1]);
-            
-            // Encontra o arquivo correspondente na chave do ZIP
-            const matchedKey = allMdFiles.find(key => key.endsWith(relativePath) || key.includes(relativePath));
-            
-            if (matchedKey && !orderedFileKeys.includes(matchedKey)) {
-              orderedFileKeys.push(matchedKey);
+            // Se a linha for exatamente um dos 5 cabeçalhos, muda o arquivo de destino
+            if (SECOES[limpa]) {
+              moduloAtual = SECOES[limpa];
+              continue;
+            }
+
+            // Encontra todos os links .md naquela linha
+            linkRegex.lastIndex = 0;
+            let match;
+            while ((match = linkRegex.exec(linha)) !== null) {
+              const relativePath = decodeURIComponent(match[1]);
+              const matchedKey = allMdFiles.find(key => key.endsWith(relativePath) || key.includes(relativePath));
+
+              if (matchedKey && !visitados.has(matchedKey)) {
+                visitados.add(matchedKey);
+                modulosKeys[moduloAtual].push(matchedKey);
+              }
             }
           }
         }
 
-        // 3. Adiciona ao final quaisquer arquivos .md que não estavam linkados no índice
+        // 3. Adiciona ao módulo 06 quaisquer arquivos .md que não estavam linkados no índice
         for (const key of allMdFiles) {
-          if (!orderedFileKeys.includes(key)) {
-            orderedFileKeys.push(key);
+          if (!visitados.has(key)) {
+            visitados.add(key);
+            modulosKeys["06_outros_nao_linkados.md"].push(key);
           }
         }
 
-        // 4. Junta o conteúdo na ordem exata definida pelos links do índice
-        let combinedMarkdown = "";
-        let fileCount = 0;
+        // 4. Monta o texto final de cada módulo e cria os botões de download
+        const resultadosProntos = [];
+        let totalPaginas = 0;
 
-        for (const fileName of orderedFileKeys) {
-          const content = await zip.files[fileName].async("text");
-          const cleanTitle = getCleanTitle(fileName);
-          
-          combinedMarkdown += `\n\n# --- PÁGINA: ${cleanTitle} ---\n\n` + content;
-          fileCount++;
+        for (const [nomeArquivo, listaKeys] of Object.entries(modulosKeys)) {
+          if (listaKeys.length === 0) continue;
+
+          let conteudoFinal = `# ${TITULOS_MODULOS[nomeArquivo]}\n`;
+
+          for (const fileName of listaKeys) {
+            const content = await zip.files[fileName].async("text");
+            const cleanTitle = getCleanTitle(fileName);
+            conteudoFinal += `\n\n# --- PÁGINA: ${cleanTitle} ---\n\n` + content;
+            totalPaginas++;
+          }
+
+          resultadosProntos.push({
+            nome: nomeArquivo,
+            conteudo: conteudoFinal,
+            qtd: listaKeys.length
+          });
         }
 
-        // 5. Gera o download do arquivo final unificado
-        const blob = new Blob([combinedMarkdown], { type: "text/markdown;charset=utf-8" });
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL ? URL.createObjectURL(blob) : window.webkitURL.createObjectURL(blob);
-        link.download = "sistema_completo.md";
-        link.click();
+        // Renderiza os botões individuais
+        resultadosProntos.forEach(item => {
+          const btn = document.createElement('button');
+          btn.className = 'btn-dl';
+          btn.innerText = `Baixar ${item.nome} (${item.qtd} págs.)`;
+          btn.onclick = () => baixarArquivo(item.nome, item.conteudo);
+          downloadsDiv.appendChild(btn);
+        });
 
-        status.innerText = `Sucesso! ${fileCount} páginas foram unificadas respeitando a ordem do seu índice.`;
+        // Botão para baixar todos de uma vez
+        if (resultadosProntos.length > 1) {
+          const btnAll = document.createElement('button');
+          btnAll.className = 'btn-all';
+          btnAll.innerText = `Baixar Todos (${resultadosProntos.length} arquivos)`;
+          btnAll.onclick = () => {
+            resultadosProntos.forEach((item, idx) => {
+              setTimeout(() => baixarArquivo(item.nome, item.conteudo), idx * 450);
+            });
+          };
+          downloadsDiv.appendChild(btnAll);
+        }
+
+        status.innerText = `Sucesso! ${totalPaginas} páginas foram divididas em ${resultadosProntos.length} arquivos.`;
       } catch (err) {
         status.innerText = "Erro ao processar o arquivo ZIP.";
         console.error(err);
