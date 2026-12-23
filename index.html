@@ -3,12 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Unificador Modular do Notion (Por Seções)</title>
-  <!-- Biblioteca JSZip para abrir o arquivo .zip direto no navegador -->
+  <title>Unificador Modular do Notion (Recursivo)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; padding: 20px; background: #121212; color: #fff; text-align: center; }
-    .card { background: #1e1e1e; padding: 24px; border-radius: 12px; max-width: 500px; margin: 40px auto; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
+    .card { background: #1e1e1e; padding: 24px; border-radius: 12px; max-width: 520px; margin: 40px auto; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
     h2 { margin-top: 0; color: #4da6ff; }
     p { color: #ccc; font-size: 14px; }
     input[type="file"] { margin: 20px 0; width: 100%; box-sizing: border-box; }
@@ -26,7 +25,7 @@
 <body>
   <div class="card">
     <h2>Unificador Modular do Notion (.zip)</h2>
-    <p>Selecione o arquivo .zip exportado do Notion para gerar os 5 arquivos .md separados por seção do seu índice:</p>
+    <p>Lê o índice e segue recursivamente todas as subpáginas e pastas para separar corretamente em 5 módulos .md:</p>
     
     <input type="file" id="zipInput" accept=".zip" />
     <button id="processBtn" onclick="processZip()" disabled>Processar ZIP</button>
@@ -41,7 +40,6 @@
     const status = document.getElementById('status');
     const downloadsDiv = document.getElementById('downloads');
 
-    // Mapeia os títulos em negrito do índice para os nomes dos arquivos finais
     const SECOES = {
       "**PERSONAGENS**": "01_personagens.md",
       "**RECURSOS**": "02_recursos.md",
@@ -56,7 +54,7 @@
       "03_magia.md": "MAGIA",
       "04_regras_gerais.md": "REGRAS GERAIS",
       "05_anotacoes_campanha.md": "ANOTAÇÕES DA CAMPANHA",
-      "06_outros_nao_linkados.md": "OUTROS (NÃO LINKADOS NO ÍNDICE)"
+      "06_outros_nao_linkados.md": "OUTROS (NÃO LINKADOS)"
     };
 
     zipInput.addEventListener('change', () => {
@@ -65,13 +63,32 @@
       status.innerText = '';
     });
 
-    // Função para extrair título limpo (sem caminho e sem hash de 32 caracteres)
     function getCleanTitle(path) {
       const fileName = path.split('/').pop().replace(/\.md$/i, '');
       return decodeURIComponent(fileName.replace(/\s+[a-f0-9]{32}$/i, '')).trim();
     }
 
-    // Dispara download de um arquivo Markdown
+    function getFolderPrefix(path) {
+      // Remove a extensão .md para descobrir a pasta homônima que o Notion cria para subpáginas
+      return path.replace(/\.md$/i, '') + '/';
+    }
+
+    function resolveLink(linkHref, allMdFiles) {
+      // Ignora links externos (http/https)
+      if (/^https?:\/\//i.test(linkHref)) return null;
+      const decoded = decodeURIComponent(linkHref).split('#')[0];
+      if (!decoded.toLowerCase().endsWith('.md')) return null;
+
+      // 1. Tenta match exato pelo final do caminho
+      const baseName = decoded.split('/').pop();
+      let found = allMdFiles.find(k => k.endsWith(decoded));
+      // 2. Se não achar pelo caminho relativo, busca pelo nome exato do arquivo (com hash)
+      if (!found) {
+        found = allMdFiles.find(k => k.split('/').pop() === baseName);
+      }
+      return found || null;
+    }
+
     function baixarArquivo(nome, conteudo) {
       const blob = new Blob([conteudo], { type: "text/markdown;charset=utf-8" });
       const url = URL.createObjectURL(blob);
@@ -92,8 +109,7 @@
 
       try {
         const zip = await jszip.loadAsync(file);
-        
-        // 1. Mapeia todos os arquivos .md válidos dentro do ZIP
+
         const allMdFiles = Object.keys(zip.files)
           .filter(name => name.endsWith('.md') && !name.includes('__MACOSX'));
 
@@ -102,10 +118,8 @@
           return;
         }
 
-        // 2. Encontra a página principal / índice (arquivo .md na raiz do ZIP)
         const rootIndexFile = allMdFiles.find(name => !name.includes('/'));
 
-        // Estrutura que vai agrupar os arquivos por módulo
         const modulosKeys = {
           "01_personagens.md": [],
           "02_recursos.md": [],
@@ -115,52 +129,93 @@
           "06_outros_nao_linkados.md": []
         };
 
+        // Guarda qual módulo é dono de cada pasta de subpáginas
+        const pastaParaModulo = [];
         const visitados = new Set();
+        const linkRegex = /\[[^\]]*\]\(([^)]+\.md)\)/g;
+
+        // Função recursiva que adiciona a página, suas subpastas e todos os links internos ao MESMO módulo
+        async function coletarRecursivo(fileKey, moduloAlvo) {
+          if (!fileKey || visitados.has(fileKey)) return;
+          visitados.add(fileKey);
+          modulosKeys[moduloAlvo].push(fileKey);
+
+          // Registra a pasta filha deste arquivo como pertencente ao mesmo módulo
+          const pastaFilha = getFolderPrefix(fileKey);
+          pastaParaModulo.push({ prefix: pastaFilha, modulo: moduloAlvo });
+
+          // Também adiciona quaisquer arquivos que estejam diretamente dentro dessa pasta filha
+          const filhosPorPasta = allMdFiles
+            .filter(k => k.startsWith(pastaFilha) && !visitados.has(k))
+            .sort((a, b) => getCleanTitle(a).localeCompare(getCleanTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
+
+          // Primeiro, lê os links internos do próprio arquivo (mantém a ordem editorial do Notion)
+          const text = await zip.files[fileKey].async("text");
+          const encontrados = [];
+          linkRegex.lastIndex = 0;
+          let match;
+          while ((match = linkRegex.exec(text)) !== null) {
+            const targetKey = resolveLink(match[1], allMdFiles);
+            if (targetKey) encontrados.push(targetKey);
+          }
+
+          for (const targetKey of encontrados) {
+            if (!visitados.has(targetKey)) {
+              await coletarRecursivo(targetKey, moduloAlvo);
+            }
+          }
+
+          // Depois, garante que qualquer arquivo da subpasta (ex.: linhas de database sem link direto) entre aqui
+          for (const childKey of filhosPorPasta) {
+            if (!visitados.has(childKey)) {
+              await coletarRecursivo(childKey, moduloAlvo);
+            }
+          }
+        }
 
         if (rootIndexFile) {
-          status.innerText = "Página de índice encontrada! Separando por seções...";
+          status.innerText = "Mapeando índice e subpáginas recursivamente...";
           visitados.add(rootIndexFile);
 
           const indexContent = await zip.files[rootIndexFile].async("text");
           const linhas = indexContent.split(/\r?\n/);
-          const linkRegex = /\[[^\]]*\]\(([^)]+\.md)\)/g;
 
-          // Tudo que aparecer antes de "**PERSONAGENS**" (como a Introdução) entra no 01_personagens.md
+          // Passo A: Descobre primeiro quais são as páginas "raiz" de cada uma das 5 seções
+          const raizesPorSecao = [];
           let moduloAtual = "01_personagens.md";
 
           for (const linha of linhas) {
             const limpa = linha.trim();
-
-            // Se a linha for exatamente um dos 5 cabeçalhos, muda o arquivo de destino
             if (SECOES[limpa]) {
               moduloAtual = SECOES[limpa];
               continue;
             }
-
-            // Encontra todos os links .md naquela linha
             linkRegex.lastIndex = 0;
             let match;
             while ((match = linkRegex.exec(linha)) !== null) {
-              const relativePath = decodeURIComponent(match[1]);
-              const matchedKey = allMdFiles.find(key => key.endsWith(relativePath) || key.includes(relativePath));
-
-              if (matchedKey && !visitados.has(matchedKey)) {
-                visitados.add(matchedKey);
-                modulosKeys[moduloAtual].push(matchedKey);
+              const targetKey = resolveLink(match[1], allMdFiles);
+              if (targetKey) {
+                raizesPorSecao.push({ key: targetKey, modulo: moduloAtual });
               }
             }
           }
-        }
 
-        // 3. Adiciona ao módulo 06 quaisquer arquivos .md que não estavam linkados no índice
-        for (const key of allMdFiles) {
-          if (!visitados.has(key)) {
-            visitados.add(key);
-            modulosKeys["06_outros_nao_linkados.md"].push(key);
+          // Passo B: Coleta recursivamente cada raiz dentro do seu respectivo módulo
+          for (const item of raizesPorSecao) {
+            await coletarRecursivo(item.key, item.modulo);
           }
         }
 
-        // 4. Monta o texto final de cada módulo e cria os botões de download
+        // Passo C: Se sobrar algum arquivo, tenta encaixar pela pasta pai; só se não tiver dono vai para 06_outros
+        const restantes = allMdFiles.filter(k => !visitados.has(k));
+        for (const key of restantes) {
+          const dono = pastaParaModulo.find(p => key.startsWith(p.prefix));
+          const destino = dono ? dono.modulo : "06_outros_nao_linkados.md";
+          visitados.add(key);
+          modulosKeys[destino].push(key);
+        }
+
+        // Passo D: Monta os textos finais e cria os botões de download
         const resultadosProntos = [];
         let totalPaginas = 0;
 
@@ -183,7 +238,6 @@
           });
         }
 
-        // Renderiza os botões individuais
         resultadosProntos.forEach(item => {
           const btn = document.createElement('button');
           btn.className = 'btn-dl';
@@ -192,7 +246,6 @@
           downloadsDiv.appendChild(btn);
         });
 
-        // Botão para baixar todos de uma vez
         if (resultadosProntos.length > 1) {
           const btnAll = document.createElement('button');
           btnAll.className = 'btn-all';
@@ -205,7 +258,7 @@
           downloadsDiv.appendChild(btnAll);
         }
 
-        status.innerText = `Sucesso! ${totalPaginas} páginas foram divididas em ${resultadosProntos.length} arquivos.`;
+        status.innerText = `Sucesso! ${totalPaginas} páginas organizadas em ${resultadosProntos.length} arquivos.`;
       } catch (err) {
         status.innerText = "Erro ao processar o arquivo ZIP.";
         console.error(err);
