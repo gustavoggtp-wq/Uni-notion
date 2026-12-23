@@ -1,325 +1,651 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Unificador Modular do Notion (Por Pastas Limpas)</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Consolidador Notion → NotebookLM (6 Markdowns)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; padding: 20px; background: #121212; color: #fff; text-align: center; }
-    .card { background: #1e1e1e; padding: 24px; border-radius: 12px; max-width: 560px; margin: 40px auto; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
-    h2 { margin-top: 0; color: #4da6ff; }
-    p { color: #ccc; font-size: 14px; }
-    input[type="file"] { margin: 20px 0; width: 100%; box-sizing: border-box; }
-    button { background: #238636; color: white; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; font-size: 16px; font-weight: bold; width: 100%; transition: background 0.2s; }
-    button:hover:not(:disabled) { background: #2ea043; }
-    button:disabled { background: #444; color: #888; cursor: not-allowed; }
-    #status { margin-top: 15px; font-weight: bold; color: #e6b800; font-size: 14px; }
-    #downloads { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
-    .btn-dl { background: #1f6feb; font-size: 14px; padding: 10px 16px; }
-    .btn-dl:hover { background: #388bfd; }
-    .btn-all { background: #8957e5; margin-top: 8px; }
-    .btn-all:hover { background: #a371f7; }
-    #debug { margin-top: 16px; text-align: left; font-size: 12px; color: #aaa; background: #161616; padding: 10px; border-radius: 6px; display: none; word-break: break-all; }
+    :root {
+      --bg: #0f1115;
+      --surface: #171a21;
+      --surface-2: #1f242d;
+      --border: #2c3340;
+      --text: #e6e9ef;
+      --muted: #98a2b3;
+      --accent: #7aa2f7;
+      --accent-hover: #5d8ef4;
+      --ok: #34d399;
+      --warn: #fbbf24;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 2rem 1rem 4rem;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      font-size: 1.6rem;
+      margin: 0 0 0.4rem;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      margin: 0 0 1.5rem;
+      font-size: 0.95rem;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 2rem 1rem;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      background: var(--surface-2);
+    }
+
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(122, 162, 247, 0.08);
+    }
+
+    .dropzone p {
+      margin: 0.35rem 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .dropzone strong {
+      color: var(--text);
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      background: var(--accent);
+      color: #0b0e14;
+      border: none;
+      border-radius: 6px;
+      padding: 0.55rem 1rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s;
+    }
+
+    .btn:hover { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover {
+      background: #282f3b;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 1rem;
+    }
+
+    .status {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .status.ok { color: var(--ok); }
+    .status.warn { color: var(--warn); }
+
+    .output-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 0.85rem;
+      margin-top: 1rem;
+    }
+
+    .file-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.9rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.7rem;
+    }
+
+    .file-card h3 {
+      margin: 0;
+      font-size: 0.98rem;
+      word-break: break-word;
+    }
+
+    .file-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 0.25rem;
+    }
+
+    .log-box {
+      background: #0b0d11;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      margin-top: 0.75rem;
+    }
+
+    .hidden { display: none; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2>Unificador Modular do Notion (.zip)</h2>
-    <p>Separa em 5 módulos ignorando o hash nas pastas (com suporte a .md, .csv, .xls e .xlsx):</p>
-    
-    <input type="file" id="zipInput" accept=".zip" />
-    <button id="processBtn" onclick="processZip()" disabled>Processar ZIP</button>
-    
-    <p id="status"></p>
-    <div id="downloads"></div>
-    <div id="debug"></div>
+  <div class="container">
+    <h1>Consolidador Notion → NotebookLM</h1>
+    <p class="subtitle">
+      Processa localmente o arquivo <code>.zip</code> exportado do Notion (Markdown &amp; CSV),
+      usa apenas os <code>_all.csv</code>, remove links internos e hashes, incorpora o texto das
+      subpáginas de tabela e gera 6 arquivos <code>.md</code> prontos para o NotebookLM.
+    </p>
+
+    <div class="card">
+      <div id="dropzone" class="dropzone" tabindex="0">
+        <strong>Arraste e solte o arquivo .zip do Notion aqui</strong>
+        <p>ou clique para selecionar no computador</p>
+        <input type="file" id="zipInput" accept=".zip" />
+      </div>
+
+      <div class="controls">
+        <div id="status" class="status">Aguardando arquivo .zip...</div>
+        <button id="downloadAllBtn" class="btn hidden">Baixar todos em um .zip</button>
+      </div>
+    </div>
+
+    <div id="resultsCard" class="card hidden">
+      <h2 style="font-size: 1.1rem; margin: 0 0 0.25rem;">Arquivos gerados</h2>
+      <p style="font-size: 0.85rem; color: var(--muted); margin: 0;">
+        Clique em qualquer arquivo para baixar individualmente ou use o botão acima para baixar os 6 juntos.
+      </p>
+      <div id="outputGrid" class="output-grid"></div>
+    </div>
+
+    <div id="logCard" class="card hidden">
+      <h2 style="font-size: 1rem; margin: 0;">Log de processamento</h2>
+      <div id="logBox" class="log-box"></div>
+    </div>
   </div>
 
   <script>
-    const zipInput = document.getElementById('zipInput');
-    const processBtn = document.getElementById('processBtn');
-    const status = document.getElementById('status');
-    const downloadsDiv = document.getElementById('downloads');
-    const debugDiv = document.getElementById('debug');
+    const CATEGORY_ORDER = [
+      { id: "01_Introducao.md", label: "Introdução" },
+      { id: "02_PERSONAGENS.md", label: "PERSONAGENS" },
+      { id: "03_RECURSOS.md", label: "RECURSOS" },
+      { id: "04_MAGIA.md", label: "MAGIA" },
+      { id: "05_REGRAS_GERAIS.md", label: "REGRAS GERAIS" },
+      { id: "06_ANOTACOES_DA_CAMPANHA.md", label: "ANOTAÇÕES DA CAMPANHA" }
+    ];
 
-    const SECOES = {
-      "**PERSONAGENS**": "01_personagens.md",
-      "**RECURSOS**": "02_recursos.md",
-      "**MAGIA**": "03_magia.md",
-      "**REGRAS GERAIS**": "04_regras_gerais.md",
-      "**ANOTAÇÕES DA CAMPANHA**": "05_anotacoes_campanha.md"
+    // Mapeamento exato das pastas/arquivos de nível superior dentro de "OSE Regras 2 0"
+    const TOP_LEVEL_MAP = {
+      "Introdução": "01_Introducao.md",
+
+      "Atributos & Salvaguardas": "02_PERSONAGENS.md",
+      "Raças & Classes": "02_PERSONAGENS.md",
+      "Subclasses (Opcional)": "02_PERSONAGENS.md",
+      "Saberes": "02_PERSONAGENS.md",
+      "Rolagens de Chance": "02_PERSONAGENS.md",
+
+      "Armas": "03_RECURSOS.md",
+      "Armaduras": "03_RECURSOS.md",
+      "Itens de Exploração": "03_RECURSOS.md",
+      "Animais": "03_RECURSOS.md",
+      "Itens Alquímicos": "03_RECURSOS.md",
+      "Itens do Grupo": "03_RECURSOS.md",
+
+      "Introdução à Magia": "04_MAGIA.md",
+      "Etapas da Conjuração": "04_MAGIA.md",
+      "Repertórios Mágicos": "04_MAGIA.md",
+      "Auxiliares Mágicos": "04_MAGIA.md",
+      "Pesquisa & Fabricação Mágica": "04_MAGIA.md",
+
+      "Condições, Exaustão e Descanso": "05_REGRAS_GERAIS.md",
+      "Regras de Alianças": "05_REGRAS_GERAIS.md",
+      "Contratados": "05_REGRAS_GERAIS.md",
+      "Aliados": "05_REGRAS_GERAIS.md",
+      "Sequência de Combate": "05_REGRAS_GERAIS.md",
+      "Manobras e Proezas": "05_REGRAS_GERAIS.md",
+
+      "Resumos": "06_ANOTACOES_DA_CAMPANHA.md"
     };
 
-    const TITULOS_MODULOS = {
-      "01_personagens.md": "PERSONAGENS",
-      "02_recursos.md": "RECURSOS",
-      "03_magia.md": "MAGIA",
-      "04_regras_gerais.md": "REGRAS GERAIS",
-      "05_anotacoes_campanha.md": "ANOTAÇÕES DA CAMPANHA",
-      "06_outros_nao_linkados.md": "OUTROS (NÃO LINKADOS)"
+    // Ordem preferencial dentro de cada categoria (se não listado, ordena alfabeticamente)
+    const PREFERRED_ORDER = {
+      "01_Introducao.md": ["Introdução"],
+      "02_PERSONAGENS.md": [
+        "Atributos & Salvaguardas",
+        "Raças & Classes",
+        "Subclasses (Opcional)",
+        "Saberes",
+        "Rolagens de Chance"
+      ],
+      "03_RECURSOS.md": [
+        "Armas",
+        "Armaduras",
+        "Itens de Exploração",
+        "Animais",
+        "Itens Alquímicos",
+        "Itens do Grupo"
+      ],
+      "04_MAGIA.md": [
+        "Introdução à Magia",
+        "Etapas da Conjuração",
+        "Repertórios Mágicos",
+        "Auxiliares Mágicos",
+        "Pesquisa & Fabricação Mágica"
+      ],
+      "05_REGRAS_GERAIS.md": [
+        "Sequência de Combate",
+        "Manobras e Proezas",
+        "Condições, Exaustão e Descanso",
+        "Regras de Alianças",
+        "Contratados",
+        "Aliados"
+      ],
+      "06_ANOTACOES_DA_CAMPANHA.md": ["Resumos"]
     };
 
-    zipInput.addEventListener('change', () => {
-      processBtn.disabled = !zipInput.files.length;
-      downloadsDiv.innerHTML = '';
-      debugDiv.style.display = 'none';
-      debugDiv.innerHTML = '';
-      status.innerText = '';
-    });
+    const dropzone = document.getElementById("dropzone");
+    const zipInput = document.getElementById("zipInput");
+    const statusEl = document.getElementById("status");
+    const resultsCard = document.getElementById("resultsCard");
+    const outputGrid = document.getElementById("outputGrid");
+    const downloadAllBtn = document.getElementById("downloadAllBtn");
+    const logCard = document.getElementById("logCard");
+    const logBox = document.getElementById("logBox");
 
-    function getCleanTitle(path) {
-      const fileName = path.split('/').pop().replace(/\.(md|csv|xls|xlsx)$/i, '');
-      return decodeURIComponent(fileName.replace(/\s+[a-f0-9]{32}$/i, '')).trim();
+    let generatedFiles = {};
+
+    function log(msg) {
+      logCard.classList.remove("hidden");
+      logBox.textContent += msg + "\n";
+      logBox.scrollTop = logBox.scrollHeight;
     }
 
-    // Normaliza um nome para comparação segura de pastas (sem hash, sem acentos extras, minúsculo)
-    function normalizeText(str) {
-      return decodeURIComponent(str)
-        .replace(/\s+[a-f0-9]{32}$/i, '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
+    function clearUI() {
+      logBox.textContent = "";
+      outputGrid.innerHTML = "";
+      resultsCard.classList.add("hidden");
+      downloadAllBtn.classList.add("hidden");
+      generatedFiles = {};
+    }
+
+    // Remove hash de 32 hex do final de nomes do Notion (e sufixo _all se houver)
+    function stripNotionHash(name) {
+      return name
+        .replace(/_all(?=\.[^.]+$|$)/i, "")
+        .replace(/\s+[0-9a-f]{32}(?=\.[^.]+$|$)/i, "")
+        .replace(/\.[^.]+$/, "")
         .trim();
     }
 
-    function resolveFile(linkHref, fileList) {
-      if (/^https?:\/\//i.test(linkHref)) return null;
-      const decoded = decodeURIComponent(linkHref).split('#')[0];
-      const baseName = decoded.split('/').pop();
-      let found = fileList.find(k => k.endsWith(decoded));
-      if (!found) {
-        found = fileList.find(k => k.split('/').pop() === baseName);
-      }
-      return found || null;
+    // Remove links Markdown [texto](url) -> texto, preservando código e imagens como texto simples
+    function stripInternalLinks(md) {
+      // Remove imagens ![alt](url) -> [Imagem: alt] (ou vazio se sem alt)
+      let text = md.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt.trim() ? `*(Imagem: ${alt.trim()})*` : "");
+      // Converte [texto](url) -> texto
+      text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1");
+      // Remove possíveis referências soltas de hash do Notion em títulos/linhas
+      text = text.replace(/\s+[0-9a-f]{32}\b/g, "");
+      return text;
     }
 
-    async function spreadsheetToMarkdown(zipFile) {
-      const arrayBuffer = await zipFile.async("arraybuffer");
-      const workbook = XLSX.read(arrayBuffer, { type: "array" });
-      const sheetName = workbook.SheetNames[0];
-      const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "" });
+    // Parser simples de CSV compatível com aspas e vírgulas internas
+    function parseCSV(text) {
+      // Remove BOM UTF-8 se existir
+      if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+      const rows = [];
+      let row = [];
+      let field = "";
+      let inQuotes = false;
 
-      if (!rows || rows.length === 0) return "";
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
 
-      const limparCelula = (val) => String(val ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
-      const header = rows[0].map(limparCelula);
-      let md = `| ${header.join(" | ")} |\n`;
-      md += `| ${header.map(() => "---").join(" | ")} |\n`;
-
-      for (let i = 1; i < rows.length; i++) {
-        const linha = header.map((_, colIdx) => limparCelula(rows[i][colIdx]));
-        if (linha.some(c => c !== "")) {
-          md += `| ${linha.join(" | ")} |\n`;
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            field += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            field += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ",") {
+            row.push(field.trim());
+            field = "";
+          } else if (ch === "\r" && next === "\n") {
+            row.push(field.trim());
+            rows.push(row);
+            row = [];
+            field = "";
+            i++;
+          } else if (ch === "\n") {
+            row.push(field.trim());
+            rows.push(row);
+            row = [];
+            field = "";
+          } else {
+            field += ch;
+          }
         }
       }
-      return md;
+      if (field.length > 0 || row.length > 0) {
+        row.push(field.trim());
+        rows.push(row);
+      }
+      return rows.filter(r => r.some(cell => cell !== ""));
     }
 
-    function baixarArquivo(nome, conteudo) {
-      const blob = new Blob([conteudo], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = nome;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    function csvToMarkdownTable(csvText) {
+      const rows = parseCSV(csvText);
+      if (!rows.length) return "";
+      const colCount = Math.max(...rows.map(r => r.length));
+      const norm = rows.map(r => {
+        const copy = r.map(c => c.replace(/\r?\n/g, " / ").replace(/\|/g, "\\|").trim());
+        while (copy.length < colCount) copy.push("");
+        return copy;
+      });
+
+      const header = `| ${norm[0].join(" | ")} |`;
+      const separator = `| ${Array(colCount).fill("---").join(" | ")} |`;
+      const body = norm.slice(1).map(r => `| ${r.join(" | ")} |`).join("\n");
+      return body ? `${header}\n${separator}\n${body}` : `${header}\n${separator}`;
     }
 
-    async function processZip() {
-      const file = zipInput.files[0];
-      if (!file) return;
+    function normalizePath(path) {
+      return path.replace(/\\/g, "/").replace(/^\/+/, "");
+    }
 
-      status.innerText = "Lendo arquivo ZIP...";
-      downloadsDiv.innerHTML = '';
-      debugDiv.style.display = 'none';
-      const jszip = new JSZip();
+    function getRootPrefix(paths) {
+      // Detecta "Private & Shared/OSE Regras 2 0/" ou qualquer pasta raiz equivalente
+      for (const p of paths) {
+        const m = p.match(/^(.*?OSE Regras 2 0\/)/i);
+        if (m) return m[1];
+      }
+      // Fallback: pasta comum contendo "Introdução"
+      for (const p of paths) {
+        if (/Introdução[^/]*\.md$/i.test(p)) {
+          return p.replace(/[^/]+\.md$/i, "");
+        }
+      }
+      return "";
+    }
+
+    function getTopKey(relPath) {
+      const parts = relPath.split("/");
+      const first = parts[0];
+      return stripNotionHash(first);
+    }
+
+    function sortEntries(entries, catId) {
+      const order = PREFERRED_ORDER[catId] || [];
+      return entries.sort((a, b) => {
+        const topA = getTopKey(a.relPath);
+        const topB = getTopKey(b.relPath);
+        const idxA = order.indexOf(topA);
+        const idxB = order.indexOf(topB);
+        if (idxA !== -1 || idxB !== -1) {
+          if (idxA === -1) return 1;
+          if (idxB === -1) return -1;
+          if (idxA !== idxB) return idxA - idxB;
+        }
+        // Dentro do mesmo grupo: arquivos na raiz vêm antes de subpastas; _all.csv antes dos .md filhos
+        const depthA = a.relPath.split("/").length;
+        const depthB = b.relPath.split("/").length;
+        if (depthA !== depthB) return depthA - depthB;
+        if (a.type !== b.type) {
+          return a.type === "csv" ? -1 : 1;
+        }
+        return a.relPath.localeCompare(b.relPath, "pt-BR");
+      });
+    }
+
+    async function processZip(file) {
+      clearUI();
+      statusEl.className = "status";
+      statusEl.textContent = "Lendo arquivo .zip...";
 
       try {
-        const zip = await jszip.loadAsync(file);
-        const allKeys = Object.keys(zip.files).filter(name => !name.includes('__MACOSX') && !zip.files[name].dir);
+        const zip = await JSZip.loadAsync(file);
+        const allPaths = Object.keys(zip.files)
+          .filter(p => !zip.files[p].dir)
+          .map(normalizePath);
 
-        const allMdFiles = allKeys.filter(name => /\.md$/i.test(name));
-        const allDbFiles = allKeys.filter(name => /\.(csv|xls|xlsx)$/i.test(name));
+        const rootPrefix = getRootPrefix(allPaths);
+        log(`Prefixo raiz detectado: "${rootPrefix || "(raiz do zip)"}"`);
+        log(`Total de arquivos no zip: ${allPaths.length}`);
 
-        if (allMdFiles.length === 0) {
-          status.innerText = "Nenhum arquivo .md foi encontrado dentro deste ZIP.";
-          return;
-        }
+        const buckets = {};
+        CATEGORY_ORDER.forEach(c => { buckets[c.id] = []; });
 
-        const rootIndexFile = allMdFiles.find(name => !name.includes('/'));
+        let skippedCsv = 0;
+        let ignoredRoot = 0;
+        let unmapped = 0;
 
-        const modulosKeys = {
-          "01_personagens.md": [],
-          "02_recursos.md": [],
-          "03_magia.md": [],
-          "04_regras_gerais.md": [],
-          "05_anotacoes_campanha.md": [],
-          "06_outros_nao_linkados.md": []
-        };
-
-        const visitadosMd = new Set();
-        const visitadosDb = new Set();
-        const pastaParaModulo = [];
-        const linkAnyRegex = /\[[^\]]*\]\(([^)]+\.(?:md|csv|xls|xlsx))\)/gi;
-
-        // Registra tanto o caminho completo da pasta quanto o nome limpo (SEM HASH)
-        function registrarPasta(key, modulo) {
-          const cleanName = normalizeText(key.split('/').pop().replace(/\.(md|csv|xls|xlsx)$/i, ''));
-          if (cleanName) {
-            pastaParaModulo.push({ folderName: cleanName, modulo });
+        for (const fullPath of allPaths) {
+          if (rootPrefix && !fullPath.startsWith(rootPrefix)) {
+            ignoredRoot++;
+            continue;
           }
-        }
+          const relPath = rootPrefix ? fullPath.slice(rootPrefix.length) : fullPath;
+          if (!relPath) continue;
 
-        if (rootIndexFile) {
-          status.innerText = "Mapeando seções do índice e pastas (sem hash)...";
-          visitadosMd.add(rootIndexFile);
+          const lower = relPath.toLowerCase();
+          const isMd = lower.endsWith(".md");
+          const isCsv = lower.endsWith(".csv");
 
-          const indexContent = await zip.files[rootIndexFile].async("text");
-          const linhas = indexContent.split(/\r?\n/);
+          if (!isMd && !isCsv) continue;
 
-          // Passo 1: Reserva as páginas raiz do índice nos seus respectivos módulos
-          let moduloAtual = "01_personagens.md";
-          for (const linha of linhas) {
-            const limpa = linha.trim();
-            if (SECOES[limpa]) {
-              moduloAtual = SECOES[limpa];
-              continue;
-            }
-            linkAnyRegex.lastIndex = 0;
-            let match;
-            while ((match = linkAnyRegex.exec(linha)) !== null) {
-              const href = match[1];
-              if (/\.md$/i.test(href)) {
-                const targetKey = resolveFile(href, allMdFiles);
-                if (targetKey && !visitadosMd.has(targetKey)) {
-                  visitadosMd.add(targetKey);
-                  modulosKeys[moduloAtual].push({ tipo: 'md', key: targetKey });
-                  registrarPasta(targetKey, moduloAtual);
-                }
-              } else {
-                const dbKey = resolveFile(href, allDbFiles);
-                if (dbKey && !visitadosDb.has(dbKey)) {
-                  visitadosDb.add(dbKey);
-                  modulosKeys[moduloAtual].push({ tipo: 'db', key: dbKey });
-                  registrarPasta(dbKey, moduloAtual);
-                }
-              }
-            }
+          // Regra 1: Só usar os '_all.csv'
+          if (isCsv && !lower.endsWith("_all.csv")) {
+            skippedCsv++;
+            continue;
           }
 
-          // Passo 2: Procura links de DATABASE (.csv/.xls/.xlsx) dentro das páginas raiz
-          for (const [modulo, itens] of Object.entries(modulosKeys)) {
-            const snapshot = [...itens];
-            for (const item of snapshot) {
-              if (item.tipo !== 'md') continue;
-              const content = await zip.files[item.key].async("text");
-              linkAnyRegex.lastIndex = 0;
-              let match;
-              while ((match = linkAnyRegex.exec(content)) !== null) {
-                const href = match[1];
-                if (/\.(csv|xls|xlsx)$/i.test(href)) {
-                  const dbKey = resolveFile(href, allDbFiles);
-                  if (dbKey && !visitadosDb.has(dbKey)) {
-                    visitadosDb.add(dbKey);
-                    modulosKeys[modulo].push({ tipo: 'db', key: dbKey });
-                    registrarPasta(dbKey, modulo);
-                  }
-                }
-              }
-            }
+          const topKey = getTopKey(relPath);
+          const catId = TOP_LEVEL_MAP[topKey];
+          if (!catId) {
+            unmapped++;
+            log(`[Ignorado/Não mapeado] ${relPath} (chave: "${topKey}")`);
+            continue;
           }
 
-          // Remove duplicatas e ordena nomes de pasta do mais específico para o mais curto
-          const uniquePastas = Array.from(new Map(pastaParaModulo.map(p => [p.folderName + '|' + p.modulo, p])).values())
-            .sort((a, b) => b.folderName.length - a.folderName.length);
-
-          // Passo 3: Para cada arquivo .md restante, verifica se QUALQUER pasta no caminho dele bate com o nome limpo de uma raiz/database
-          const restantesMd = allMdFiles
-            .filter(k => !visitadosMd.has(k))
-            .sort((a, b) => getCleanTitle(a).localeCompare(getCleanTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
-
-          for (const key of restantesMd) {
-            const partesPasta = key.split('/').slice(0, -1).map(normalizeText);
-            const dono = uniquePastas.find(p => partesPasta.includes(p.folderName));
-            if (dono) {
-              visitadosMd.add(key);
-              modulosKeys[dono.modulo].push({ tipo: 'md', key });
-            }
-          }
-        }
-
-        // Passo 4: Qualquer .md que realmente não bateu com nenhuma pasta vai para 06_outros_nao_linkados.md
-        const sobrasMd = allMdFiles.filter(k => !visitadosMd.has(k));
-        for (const key of sobrasMd) {
-          visitadosMd.add(key);
-          modulosKeys["06_outros_nao_linkados.md"].push({ tipo: 'md', key });
-        }
-
-        // Passo 5: Monta os arquivos finais em Markdown
-        const resultadosProntos = [];
-        let totalItens = 0;
-
-        for (const [nomeArquivo, listaItens] of Object.entries(modulosKeys)) {
-          if (listaItens.length === 0) continue;
-
-          let conteudoFinal = `# ${TITULOS_MODULOS[nomeArquivo]}\n`;
-
-          for (const item of listaItens) {
-            const cleanTitle = getCleanTitle(item.key);
-            if (item.tipo === 'db') {
-              const tabelaMd = await spreadsheetToMarkdown(zip.files[item.key]);
-              if (tabelaMd) {
-                conteudoFinal += `\n\n## --- DATABASE: ${cleanTitle} ---\n\n` + tabelaMd;
-                totalItens++;
-              }
-            } else {
-              const content = await zip.files[item.key].async("text");
-              conteudoFinal += `\n\n# --- PÁGINA: ${cleanTitle} ---\n\n` + content;
-              totalItens++;
-            }
-          }
-
-          resultadosProntos.push({
-            nome: nomeArquivo,
-            conteudo: conteudoFinal,
-            qtd: listaItens.length
+          buckets[catId].push({
+            fullPath,
+            relPath,
+            type: isCsv ? "csv" : "md",
+            cleanName: stripNotionHash(relPath.split("/").pop())
           });
         }
 
-        resultadosProntos.forEach(item => {
-          const btn = document.createElement('button');
-          btn.className = 'btn-dl';
-          btn.innerText = `Baixar ${item.nome} (${item.qtd} itens)`;
-          btn.onclick = () => baixarArquivo(item.nome, item.conteudo);
-          downloadsDiv.appendChild(btn);
-        });
+        log(`CSVs simples ignorados (usando apenas _all.csv): ${skippedCsv}`);
+        log(`Arquivos fora da pasta raiz ignorados: ${ignoredRoot}`);
+        if (unmapped) log(`Arquivos não mapeados: ${unmapped}`);
 
-        if (resultadosProntos.length > 1) {
-          const btnAll = document.createElement('button');
-          btnAll.className = 'btn-all';
-          btnAll.innerText = `Baixar Todos (${resultadosProntos.length} arquivos)`;
-          btnAll.onclick = () => {
-            resultadosProntos.forEach((item, idx) => {
-              setTimeout(() => baixarArquivo(item.nome, item.conteudo), idx * 450);
-            });
+        for (const cat of CATEGORY_ORDER) {
+          const items = sortEntries(buckets[cat.id], cat.id);
+          const sections = [`# ${cat.label}\n`];
+
+          for (const item of items) {
+            const raw = await zip.files[item.fullPath].async("string");
+            const cleanTitle = item.cleanName || "Sem título";
+
+            if (item.type === "csv") {
+              const mdTable = csvToMarkdownTable(raw);
+              if (mdTable) {
+                sections.push(`\n---\n\n## Tabela: ${cleanTitle}\n\n${stripInternalLinks(mdTable)}\n`);
+              }
+            } else {
+              let cleaned = stripInternalLinks(raw).trim();
+              if (!cleaned) continue;
+
+              // Evita duplicar título se o .md já começar com "# Nome"
+              const firstLine = cleaned.split("\n")[0].trim();
+              const startsWithHeading = /^#\s+/.test(firstLine);
+              if (startsWithHeading) {
+                // Rebaixa levemente o nível dos títulos (# -> ##, ## -> ###, etc.) para manter hierarquia no consolidado
+                cleaned = cleaned.replace(/^(#{1,5})(\s+)/gm, "$1#$2");
+                sections.push(`\n---\n\n${cleaned}\n`);
+              } else {
+                sections.push(`\n---\n\n## ${cleanTitle}\n\n${cleaned}\n`);
+              }
+            }
+          }
+
+          const finalContent = sections.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+          generatedFiles[cat.id] = {
+            name: cat.id,
+            label: cat.label,
+            content: finalContent,
+            count: items.length
           };
-          downloadsDiv.appendChild(btnAll);
+
+          log(`[OK] ${cat.id} ← ${items.length} arquivos (${(finalContent.length / 1024).toFixed(1)} KB)`);
         }
 
-        if (sobrasMd.length > 0) {
-          debugDiv.style.display = 'block';
-          debugDiv.innerHTML = `<strong>Amostra do que caiu em 06_outros (${sobrasMd.length}):</strong><br>` +
-            sobrasMd.slice(0, 6).map(s => `• ${s}`).join('<br>');
-        }
-
-        status.innerText = `Sucesso! ${totalItens} páginas/databases organizadas em ${resultadosProntos.length} arquivos.`;
+        renderOutputs();
+        statusEl.className = "status ok";
+        statusEl.textContent = "Concluído! Os 6 arquivos Markdown estão prontos para download.";
+        resultsCard.classList.remove("hidden");
+        downloadAllBtn.classList.remove("hidden");
       } catch (err) {
-        status.innerText = "Erro ao processar o arquivo ZIP.";
         console.error(err);
+        statusEl.className = "status warn";
+        statusEl.textContent = "Erro ao processar o arquivo .zip. Verifique se é uma exportação válida do Notion.";
+        log(`[ERRO] ${err.message}`);
       }
     }
+
+    function downloadSingle(filename) {
+      const data = generatedFiles[filename];
+      if (!data) return;
+      const blob = new Blob([data.content], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = data.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    async function downloadAll() {
+      const outZip = new JSZip();
+      for (const key of Object.keys(generatedFiles)) {
+        outZip.file(generatedFiles[key].name, generatedFiles[key].content);
+      }
+      const blob = await outZip.generateAsync({ type: "blob" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "OSE_Regras_NotebookLM_6_Arquivos.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function renderOutputs() {
+      outputGrid.innerHTML = "";
+      for (const cat of CATEGORY_ORDER) {
+        const info = generatedFiles[cat.id];
+        if (!info) continue;
+        const sizeKB = (new Blob([info.content]).size / 1024).toFixed(1);
+
+        const card = document.createElement("div");
+        card.className = "file-card";
+        card.innerHTML = `
+          <div>
+            <h3>${info.name}</h3>
+            <div class="file-meta">${info.count} entradas · ${sizeKB} KB</div>
+          </div>
+          <button class="btn btn-secondary" type="button">Baixar .md</button>
+        `;
+        card.querySelector("button").addEventListener("click", () => downloadSingle(info.name));
+        outputGrid.appendChild(card);
+      }
+    }
+
+    dropzone.addEventListener("click", () => zipInput.click());
+    dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") zipInput.click();
+    });
+
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+
+    dropzone.addEventListener("dragleave", () => {
+      dropzone.classList.remove("dragover");
+    });
+
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      const file = e.dataTransfer.files[0];
+      if (file) processZip(file);
+    });
+
+    zipInput.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (file) processZip(file);
+    });
+
+    downloadAllBtn.addEventListener("click", downloadAll);
   </script>
 </body>
 </html>
