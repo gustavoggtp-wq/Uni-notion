@@ -3,11 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Unificador Modular do Notion (Recursivo)</title>
+  <title>Unificador Modular do Notion (MD + Databases XLS/CSV)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- Biblioteca SheetJS para ler databases .csv, .xls e .xlsx -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; padding: 20px; background: #121212; color: #fff; text-align: center; }
-    .card { background: #1e1e1e; padding: 24px; border-radius: 12px; max-width: 520px; margin: 40px auto; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
+    .card { background: #1e1e1e; padding: 24px; border-radius: 12px; max-width: 540px; margin: 40px auto; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
     h2 { margin-top: 0; color: #4da6ff; }
     p { color: #ccc; font-size: 14px; }
     input[type="file"] { margin: 20px 0; width: 100%; box-sizing: border-box; }
@@ -25,7 +27,7 @@
 <body>
   <div class="card">
     <h2>Unificador Modular do Notion (.zip)</h2>
-    <p>Lê o índice e segue recursivamente todas as subpáginas e pastas para separar corretamente em 5 módulos .md:</p>
+    <p>Diferencia páginas (.md) e databases (.csv / .xls / .xlsx), convertendo tabelas e mantendo tudo na sua seção correta:</p>
     
     <input type="file" id="zipInput" accept=".zip" />
     <button id="processBtn" onclick="processZip()" disabled>Processar ZIP</button>
@@ -64,29 +66,46 @@
     });
 
     function getCleanTitle(path) {
-      const fileName = path.split('/').pop().replace(/\.md$/i, '');
+      const fileName = path.split('/').pop().replace(/\.(md|csv|xls|xlsx)$/i, '');
       return decodeURIComponent(fileName.replace(/\s+[a-f0-9]{32}$/i, '')).trim();
     }
 
     function getFolderPrefix(path) {
-      // Remove a extensão .md para descobrir a pasta homônima que o Notion cria para subpáginas
-      return path.replace(/\.md$/i, '') + '/';
+      return path.replace(/\.(md|csv|xls|xlsx)$/i, '') + '/';
     }
 
-    function resolveLink(linkHref, allMdFiles) {
-      // Ignora links externos (http/https)
+    function resolveFile(linkHref, fileList) {
       if (/^https?:\/\//i.test(linkHref)) return null;
       const decoded = decodeURIComponent(linkHref).split('#')[0];
-      if (!decoded.toLowerCase().endsWith('.md')) return null;
-
-      // 1. Tenta match exato pelo final do caminho
       const baseName = decoded.split('/').pop();
-      let found = allMdFiles.find(k => k.endsWith(decoded));
-      // 2. Se não achar pelo caminho relativo, busca pelo nome exato do arquivo (com hash)
+      let found = fileList.find(k => k.endsWith(decoded));
       if (!found) {
-        found = allMdFiles.find(k => k.split('/').pop() === baseName);
+        found = fileList.find(k => k.split('/').pop() === baseName);
       }
       return found || null;
+    }
+
+    // Converte uma planilha (.csv / .xls / .xlsx) para tabela Markdown
+    async function spreadsheetToMarkdown(zipFile) {
+      const arrayBuffer = await zipFile.async("arraybuffer");
+      const workbook = XLSX.read(arrayBuffer, { type: "array" });
+      const sheetName = workbook.SheetNames[0];
+      const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "" });
+
+      if (!rows || rows.length === 0) return "";
+
+      const limparCelula = (val) => String(val ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+      const header = rows[0].map(limparCelula);
+      let md = `| ${header.join(" | ")} |\n`;
+      md += `| ${header.map(() => "---").join(" | ")} |\n`;
+
+      for (let i = 1; i < rows.length; i++) {
+        const linha = header.map((_, colIdx) => limparCelula(rows[i][colIdx]));
+        if (linha.some(c => c !== "")) {
+          md += `| ${linha.join(" | ")} |\n`;
+        }
+      }
+      return md;
     }
 
     function baixarArquivo(nome, conteudo) {
@@ -109,9 +128,10 @@
 
       try {
         const zip = await jszip.loadAsync(file);
+        const allKeys = Object.keys(zip.files).filter(name => !name.includes('__MACOSX') && !zip.files[name].dir);
 
-        const allMdFiles = Object.keys(zip.files)
-          .filter(name => name.endsWith('.md') && !name.includes('__MACOSX'));
+        const allMdFiles = allKeys.filter(name => /\.md$/i.test(name));
+        const allDbFiles = allKeys.filter(name => /\.(csv|xls|xlsx)$/i.test(name));
 
         if (allMdFiles.length === 0) {
           status.innerText = "Nenhum arquivo .md foi encontrado dentro deste ZIP.";
@@ -129,119 +149,130 @@
           "06_outros_nao_linkados.md": []
         };
 
-        // Guarda qual módulo é dono de cada pasta de subpáginas
+        const visitadosMd = new Set();
+        const visitadosDb = new Set();
         const pastaParaModulo = [];
-        const visitados = new Set();
-        const linkRegex = /\[[^\]]*\]\(([^)]+\.md)\)/g;
-
-        // Função recursiva que adiciona a página, suas subpastas e todos os links internos ao MESMO módulo
-        async function coletarRecursivo(fileKey, moduloAlvo) {
-          if (!fileKey || visitados.has(fileKey)) return;
-          visitados.add(fileKey);
-          modulosKeys[moduloAlvo].push(fileKey);
-
-          // Registra a pasta filha deste arquivo como pertencente ao mesmo módulo
-          const pastaFilha = getFolderPrefix(fileKey);
-          pastaParaModulo.push({ prefix: pastaFilha, modulo: moduloAlvo });
-
-          // Também adiciona quaisquer arquivos que estejam diretamente dentro dessa pasta filha
-          const filhosPorPasta = allMdFiles
-            .filter(k => k.startsWith(pastaFilha) && !visitados.has(k))
-            .sort((a, b) => getCleanTitle(a).localeCompare(getCleanTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
-
-          // Primeiro, lê os links internos do próprio arquivo (mantém a ordem editorial do Notion)
-          const text = await zip.files[fileKey].async("text");
-          const encontrados = [];
-          linkRegex.lastIndex = 0;
-          let match;
-          while ((match = linkRegex.exec(text)) !== null) {
-            const targetKey = resolveLink(match[1], allMdFiles);
-            if (targetKey) encontrados.push(targetKey);
-          }
-
-          for (const targetKey of encontrados) {
-            if (!visitados.has(targetKey)) {
-              await coletarRecursivo(targetKey, moduloAlvo);
-            }
-          }
-
-          // Depois, garante que qualquer arquivo da subpasta (ex.: linhas de database sem link direto) entre aqui
-          for (const childKey of filhosPorPasta) {
-            if (!visitados.has(childKey)) {
-              await coletarRecursivo(childKey, moduloAlvo);
-            }
-          }
-        }
+        const linkAnyRegex = /\[[^\]]*\]\(([^)]+\.(?:md|csv|xls|xlsx))\)/gi;
 
         if (rootIndexFile) {
-          status.innerText = "Mapeando índice e subpáginas recursivamente...";
-          visitados.add(rootIndexFile);
+          status.innerText = "Mapeando seções do índice e databases (.csv / .xls / .xlsx)...";
+          visitadosMd.add(rootIndexFile);
 
           const indexContent = await zip.files[rootIndexFile].async("text");
           const linhas = indexContent.split(/\r?\n/);
 
-          // Passo A: Descobre primeiro quais são as páginas "raiz" de cada uma das 5 seções
-          const raizesPorSecao = [];
+          // Passo 1: Reserva as páginas raiz do índice nos seus respectivos módulos
           let moduloAtual = "01_personagens.md";
-
           for (const linha of linhas) {
             const limpa = linha.trim();
             if (SECOES[limpa]) {
               moduloAtual = SECOES[limpa];
               continue;
             }
-            linkRegex.lastIndex = 0;
+            linkAnyRegex.lastIndex = 0;
             let match;
-            while ((match = linkRegex.exec(linha)) !== null) {
-              const targetKey = resolveLink(match[1], allMdFiles);
-              if (targetKey) {
-                raizesPorSecao.push({ key: targetKey, modulo: moduloAtual });
+            while ((match = linkAnyRegex.exec(linha)) !== null) {
+              const href = match[1];
+              if (/\.md$/i.test(href)) {
+                const targetKey = resolveFile(href, allMdFiles);
+                if (targetKey && !visitadosMd.has(targetKey)) {
+                  visitadosMd.add(targetKey);
+                  modulosKeys[moduloAtual].push({ tipo: 'md', key: targetKey });
+                  pastaParaModulo.push({ prefix: getFolderPrefix(targetKey), modulo: moduloAtual });
+                }
+              } else {
+                const dbKey = resolveFile(href, allDbFiles);
+                if (dbKey && !visitadosDb.has(dbKey)) {
+                  visitadosDb.add(dbKey);
+                  modulosKeys[moduloAtual].push({ tipo: 'db', key: dbKey });
+                  pastaParaModulo.push({ prefix: getFolderPrefix(dbKey), modulo: moduloAtual });
+                }
               }
             }
           }
 
-          // Passo B: Coleta recursivamente cada raiz dentro do seu respectivo módulo
-          for (const item of raizesPorSecao) {
-            await coletarRecursivo(item.key, item.modulo);
+          // Passo 2: Procura links de DATABASE (.csv/.xls/.xlsx) dentro das páginas raiz
+          // (NÃO segue links .md cruzados para não misturar seções!)
+          for (const [modulo, itens] of Object.entries(modulosKeys)) {
+            const snapshot = [...itens];
+            for (const item of snapshot) {
+              if (item.tipo !== 'md') continue;
+              const content = await zip.files[item.key].async("text");
+              linkAnyRegex.lastIndex = 0;
+              let match;
+              while ((match = linkAnyRegex.exec(content)) !== null) {
+                const href = match[1];
+                if (/\.(csv|xls|xlsx)$/i.test(href)) {
+                  const dbKey = resolveFile(href, allDbFiles);
+                  if (dbKey && !visitadosDb.has(dbKey)) {
+                    visitadosDb.add(dbKey);
+                    modulosKeys[modulo].push({ tipo: 'db', key: dbKey });
+                    pastaParaModulo.push({ prefix: getFolderPrefix(dbKey), modulo: modulo });
+                  }
+                }
+              }
+            }
+          }
+
+          // Passo 3: Ordena prefixos de pasta do mais específico para o mais geral
+          pastaParaModulo.sort((a, b) => b.prefix.length - a.prefix.length);
+
+          // Passo 4: Encaixa cada arquivo .md restante pela pasta onde ele mora (ex.: Database Magias -> 03_magia.md)
+          const restantesMd = allMdFiles
+            .filter(k => !visitadosMd.has(k))
+            .sort((a, b) => getCleanTitle(a).localeCompare(getCleanTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
+
+          for (const key of restantesMd) {
+            const dono = pastaParaModulo.find(p => key.startsWith(p.prefix));
+            if (dono) {
+              visitadosMd.add(key);
+              modulosKeys[dono.modulo].push({ tipo: 'md', key });
+            }
           }
         }
 
-        // Passo C: Se sobrar algum arquivo, tenta encaixar pela pasta pai; só se não tiver dono vai para 06_outros
-        const restantes = allMdFiles.filter(k => !visitados.has(k));
-        for (const key of restantes) {
-          const dono = pastaParaModulo.find(p => key.startsWith(p.prefix));
-          const destino = dono ? dono.modulo : "06_outros_nao_linkados.md";
-          visitados.add(key);
-          modulosKeys[destino].push(key);
+        // Passo 5: Qualquer .md sobrando vai para 06_outros_nao_linkados.md
+        const sobrasMd = allMdFiles.filter(k => !visitadosMd.has(k));
+        for (const key of sobrasMd) {
+          visitadosMd.add(key);
+          modulosKeys["06_outros_nao_linkados.md"].push({ tipo: 'md', key });
         }
 
-        // Passo D: Monta os textos finais e cria os botões de download
+        // Passo 6: Monta os arquivos finais em Markdown
         const resultadosProntos = [];
-        let totalPaginas = 0;
+        let totalItens = 0;
 
-        for (const [nomeArquivo, listaKeys] of Object.entries(modulosKeys)) {
-          if (listaKeys.length === 0) continue;
+        for (const [nomeArquivo, listaItens] of Object.entries(modulosKeys)) {
+          if (listaItens.length === 0) continue;
 
           let conteudoFinal = `# ${TITULOS_MODULOS[nomeArquivo]}\n`;
 
-          for (const fileName of listaKeys) {
-            const content = await zip.files[fileName].async("text");
-            const cleanTitle = getCleanTitle(fileName);
-            conteudoFinal += `\n\n# --- PÁGINA: ${cleanTitle} ---\n\n` + content;
-            totalPaginas++;
+          for (const item of listaItens) {
+            const cleanTitle = getCleanTitle(item.key);
+            if (item.tipo === 'db') {
+              const tabelaMd = await spreadsheetToMarkdown(zip.files[item.key]);
+              if (tabelaMd) {
+                conteudoFinal += `\n\n## --- DATABASE: ${cleanTitle} ---\n\n` + tabelaMd;
+                totalItens++;
+              }
+            } else {
+              const content = await zip.files[item.key].async("text");
+              conteudoFinal += `\n\n# --- PÁGINA: ${cleanTitle} ---\n\n` + content;
+              totalItens++;
+            }
           }
 
           resultadosProntos.push({
             nome: nomeArquivo,
             conteudo: conteudoFinal,
-            qtd: listaKeys.length
+            qtd: listaItens.length
           });
         }
 
         resultadosProntos.forEach(item => {
           const btn = document.createElement('button');
           btn.className = 'btn-dl';
-          btn.innerText = `Baixar ${item.nome} (${item.qtd} págs.)`;
+          btn.innerText = `Baixar ${item.nome} (${item.qtd} itens)`;
           btn.onclick = () => baixarArquivo(item.nome, item.conteudo);
           downloadsDiv.appendChild(btn);
         });
@@ -258,7 +289,7 @@
           downloadsDiv.appendChild(btnAll);
         }
 
-        status.innerText = `Sucesso! ${totalPaginas} páginas organizadas em ${resultadosProntos.length} arquivos.`;
+        status.innerText = `Sucesso! ${totalItens} páginas/databases organizadas em ${resultadosProntos.length} arquivos.`;
       } catch (err) {
         status.innerText = "Erro ao processar o arquivo ZIP.";
         console.error(err);
